@@ -1,0 +1,16 @@
+{application, ha_app, [
+    {description, "An OTP application"},
+    {vsn, "0.1.0"},
+    {registered, []},
+    {mod, {ha_app_app, []}},
+    {applications, [
+        kernel,
+        stdlib,
+        ra,
+        wade
+    ]},
+    {env, []},
+    {modules, []},
+    {licenses, ["Apache-2.0"]},
+    {links, []}
+ ]}.
