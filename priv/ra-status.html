@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Raft Cluster Monitor</title>
+    <style>
+        body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; background: #f0f2f5; color: #1c1e21; padding: 40px; }
+        .container { max-width: 1000px; margin: 0 auto; }
+        .node-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; }
+        .node { background: white; border-radius: 8px; border: 1px solid #ddd; padding: 20px; transition: 0.3s; box-shadow: 0 1px 2px rgba(0,0,0,0.1); }
+        .online { border-left: 5px solid #2ecc71; }
+        .offline { border-left: 5px solid #e74c3c; opacity: 0.8; }
+        .not-ready { border-left: 5px solid #f1c40f; }
+        .status-badge { display: inline-block; padding: 4px 8px; border-radius: 4px; font-size: 0.8em; font-weight: bold; text-transform: uppercase; }
+        .badge-online { background: #eafaf1; color: #2ecc71; }
+        .badge-offline { background: #fdedec; color: #e74c3c; }
+        .badge-not-ready { background: #fef9e7; color: #f1c40f; }
+        pre { background: #f8f9fa; padding: 10px; border-radius: 4px; overflow: auto; font-size: 0.9em; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>Raft Cluster Status</h1>
+        <div class="node-grid">
+            <div id="node8081" class="node">
+                <h3>Node 1 (8081)</h3>
+                <div class="status-badge badge-offline">Offline</div>
+                <pre class="status">Connecting...</pre>
+            </div>
+            <div id="node8082" class="node">
+                <h3>Node 2 (8082)</h3>
+                <div class="status-badge badge-offline">Offline</div>
+                <pre class="status">Connecting...</pre>
+            </div>
+            <div id="node8083" class="node">
+                <h3>Node 3 (8083)</h3>
+                <div class="status-badge badge-offline">Offline</div>
+                <pre class="status">Connecting...</pre>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        async function updateNode(port) {
+            const el = document.getElementById(`node${port}`);
+            const badge = el.querySelector('.status-badge');
+            const status = el.querySelector('.status');
+            
+            try {
+                const res = await fetch(`http://localhost:${port}/state`, {
+                    mode: 'cors'
+                });
+                const data = await res.json();
+                
+                if (res.ok) {
+                    el.className = 'node online';
+                    badge.className = 'status-badge badge-online';
+                    badge.innerText = 'Online';
+                    status.innerText = JSON.stringify(data, null, 2);
+                } else {
+                    el.className = 'node not-ready';
+                    badge.className = 'status-badge badge-not-ready';
+                    badge.innerText = data.error || 'Not Ready';
+                    status.innerText = data.reason || 'Waiting for consensus...';
+                }
+            } catch (e) {
+                el.className = 'node offline';
+                badge.className = 'status-badge badge-offline';
+                badge.innerText = 'Offline';
+                status.innerText = `Network Error: ${e.message}\nCheck if the node is running on port ${port}`;
+            }
+        }
+        
+        function poll() {
+            [8081, 8082, 8083].forEach(updateNode);
+        }
+        
+        setInterval(poll, 2000);
+        poll();
+    </script>
+</body>
+</html>
