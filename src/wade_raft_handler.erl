@@ -91,29 +91,32 @@ handle_options(_Req) ->
     {204, <<>>, ?CORS_HEADERS}.
 
 handle_data(Req) ->
-    RawBody = Req#req.body,
-    BinaryBody = ensure_binary(RawBody),
-    %% Check if body is empty to avoid json:decode crashing
-    case BinaryBody of
-        <<>> ->
-            {400, <<"Empty request body">>, ?CORS_HEADERS};
+    %% Only access Req#req.body if we know it's a POST/PUT
+    case Req#req.method of
+        M when M =:= post; M =:= <<"POST">>; M =:= "POST" ->
+            RawBody = Req#req.body,
+            BinaryBody = ensure_binary(RawBody),
+            case BinaryBody of
+                <<>> ->
+                    {400, <<"Empty request body">>, ?CORS_HEADERS};
+                _ ->
+                    case safe_json_decode(BinaryBody) of
+                        {ok, #{<<"key">> := K, <<"val">> := V}} ->
+                            case cl_update:put(K, V) of
+                                {ok, _Result} ->
+                                    {201, <<"Acknowledged">>, ?CORS_HEADERS};
+                                {error, Reason} ->
+                                    Body = list_to_binary(io_lib:format("Error: ~p", [Reason])),
+                                    {503, Body, ?CORS_HEADERS}
+                            end;
+                        {ok, _} ->
+                            {400, <<"Invalid JSON format or missing keys">>, ?CORS_HEADERS};
+                        {error, _} ->
+                            {400, <<"Malformed JSON">>, ?CORS_HEADERS}
+                    end
+            end;
         _ ->
-            %% We use json:decode here. If it throws, wade's worker will catch it 
-            %% and return "Handler error: ...".
-            %% Note: OTP 28 json:decode/1 throws error:badarg for invalid JSON.
-            case safe_json_decode(BinaryBody) of
-                {ok, #{<<"key">> := K, <<"val">> := V}} ->
-                    case ra:process_command(kv_store, {put, K, V}) of
-                        {ok, _Result, _Leader} ->
-                            {201, <<"Acknowledged">>, ?CORS_HEADERS};
-                        {error, _Reason} ->
-                            {503, <<"Consensus Failed">>, ?CORS_HEADERS}
-                    end;
-                {ok, _} ->
-                    {400, <<"Invalid JSON format or missing keys">>, ?CORS_HEADERS};
-                {error, _} ->
-                    {400, <<"Malformed JSON">>, ?CORS_HEADERS}
-            end
+            {405, <<"Method Not Allowed">>, ?CORS_HEADERS}
     end.
 
 %%%===================================================================
