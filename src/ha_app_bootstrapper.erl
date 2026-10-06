@@ -15,8 +15,10 @@ handle_info(bootstrap, State = #{nodes := Nodes}) ->
     ClusterName = kv_store,
     ServerId = {ClusterName, node()},
 
-    %% Ensure we are connected to the network
-    [net_adm:ping(N) || N <- Nodes],
+    %% Ensure we are connected to the network, and note who answered.
+    Reachable = lists:usort(
+                  [node() | [N || N <- Nodes, net_adm:ping(N) =:= pong]]),
+    Quorum = (length(Nodes) div 2) + 1,
 
     case ra:overview() of
         system_not_started ->
@@ -33,23 +35,41 @@ handle_info(bootstrap, State = #{nodes := Nodes}) ->
                 {ok, _} ->
                     cl_update:set_started([{ClusterName, N} || N <- Nodes]),
                     {noreply, State};
+                error when length(Reachable) < Quorum ->
+                    %% Not enough nodes up yet to safely form/join the cluster.
+                    timer:send_after(1000, bootstrap),
+                    {noreply, State};
                 error ->
-                    case node() == hd(Nodes) of
+                    %% A quorum of configured nodes is reachable. Deterministically
+                    %% pick the lowest-named reachable node to initiate cluster
+                    %% formation, so we don't race multiple start_cluster calls.
+                    Initiator = lists:min(Reachable),
+                    Machine = {module, my_kv_machine, #{nodes => Nodes}},
+                    ServerIds = [{ClusterName, N} || N <- Nodes],
+                    case node() == Initiator of
                         true ->
-                            io:format("~p: Bootstrapping fresh cluster ~p~n", [node(), ClusterName]),
-                            Machine = {module, my_kv_machine, #{nodes => Nodes}},
-                            ServerIds = [{ClusterName, N} || N <- Nodes],
+                            io:format("~p: Bootstrapping fresh cluster ~p with quorum ~p/~p nodes (~p)~n",
+                                       [node(), ClusterName, length(Reachable), length(Nodes), Reachable]),
                             case ra:start_cluster(default, ClusterName, Machine, ServerIds) of
-                                {ok, _, _} -> 
-                                    cl_update:set_started(ServerIds),
+                                {ok, Started, _NotStarted} ->
+                                    cl_update:set_started(Started),
                                     {noreply, State};
-                                _ -> 
+                                _ ->
                                     timer:send_after(1000, bootstrap),
                                     {noreply, State}
                             end;
                         false ->
-                            timer:send_after(1000, bootstrap),
-                            {noreply, State}
+                            %% Someone else is forming (or has already formed) the
+                            %% cluster. We may have missed the initial rpc (e.g. we
+                            %% were down), so try to join/catch up directly.
+                            case ra:start_server(default, ClusterName, ServerId, Machine, ServerIds) of
+                                ok ->
+                                    cl_update:set_started(ServerIds),
+                                    {noreply, State};
+                                _ ->
+                                    timer:send_after(1000, bootstrap),
+                                    {noreply, State}
+                            end
                     end
             end
     end;
